@@ -9,6 +9,11 @@ let viewGroup, muzzleFlashMesh, muzzleLight;
 let roomCode = "", currentMode = "ffa", currentMapId = "industrial", myId = "";
 let locked = false, paused = false, mouseDown = false;
 let yaw = 0, pitch = 0, velY = 0, onGround = true, crouching = false;
+
+let jumpsUsed = 0;
+let sliding = false;
+let slideTime = 0;
+let slideDir = new THREE.Vector3();
 let pos = new THREE.Vector3(0, 0, 0);
 let currentWeapon = "pulse";
 let ammo = {};
@@ -429,12 +434,57 @@ function fireOnce() {
 }
 
 function spawnTracer(origin, target, color) {
-  const pts = [new THREE.Vector3(origin.x, origin.y - 0.1, origin.z), new THREE.Vector3(target.x, target.y, target.z)];
-  const geo = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({ color: color || 0x38bdf8, transparent: true, opacity: 0.9 });
-  const line = new THREE.Line(geo, mat);
-  scene.add(line);
-  effects.push({ mesh: line, life: 0.09, maxLife: 0.09, type: "tracer" });
+  const start = new THREE.Vector3(
+    origin.x,
+    origin.y,
+    origin.z
+  );
+
+  const end = new THREE.Vector3(
+    target.x,
+    target.y,
+    target.z
+  );
+
+  const direction = end.clone().sub(start);
+  const distance = direction.length();
+
+  if (distance < 0.01) return;
+
+  const projectile = new THREE.Group();
+
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(0.105, 12, 10),
+    new THREE.MeshBasicMaterial({
+      color: color || 0x38bdf8
+    })
+  );
+
+  const glow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.21, 12, 10),
+    new THREE.MeshBasicMaterial({
+      color: color || 0x38bdf8,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false
+    })
+  );
+
+  projectile.add(core, glow);
+  projectile.position.copy(start);
+
+  scene.add(projectile);
+
+  const travelTime = Math.max(0.08, distance / 48);
+
+  effects.push({
+    mesh: projectile,
+    start,
+    end,
+    life: travelTime,
+    maxLife: travelTime,
+    type: "projectile"
+  });
 }
 
 function spawnExplosion(x, y, z, radius) {
@@ -747,7 +797,17 @@ document.addEventListener("touchend", (e) => {
 
 $("mobShoot").addEventListener("touchstart", (e) => { e.preventDefault(); mouseDown = true; fireOnce(); }, { passive: false });
 $("mobShoot").addEventListener("touchend", () => { mouseDown = false; });
-$("mobJump").addEventListener("touchstart", (e) => { e.preventDefault(); if (onGround) { velY = 8.4; onGround = false; window.soundEngine.jump(); } }, { passive: false });
+$("mobJump").addEventListener("touchstart", (e) => {
+  e.preventDefault();
+
+  if (jumpsUsed < 2 && !paused) {
+    velY = jumpsUsed === 0 ? 8.4 : 7.8;
+    onGround = false;
+    jumpsUsed++;
+
+    window.soundEngine.jump();
+  }
+}, { passive: false });
 $("mobReload").addEventListener("touchstart", (e) => { e.preventDefault(); startReload(); }, { passive: false });
 $("mobSprint").addEventListener("touchstart", (e) => { e.preventDefault(); mobileSprint = !mobileSprint; }, { passive: false });
 $("mobSwitch").addEventListener("touchstart", (e) => {
@@ -786,27 +846,80 @@ function animate() {
       move.addScaledVector(forward, -joyVec.y);
     }
 
-    crouching = !!(keyState.ControlLeft || keyState.ControlRight || keyState.KeyC);
-    const sprinting = !crouching && (keyState.ShiftLeft || mobileSprint);
-    const speed = crouching ? 4.2 : sprinting ? 10.6 : 7.0;
+    // ADVANCED MOVEMENT
+const slideKey =
+  keyState.ControlLeft ||
+  keyState.ControlRight;
 
-    if (move.lengthSq() > 0) {
-      move.normalize().multiplyScalar(speed * dt);
-      if (!collidesHorizontal(pos.x + move.x, pos.z, pos.y)) pos.x += move.x;
-      if (!collidesHorizontal(pos.x, pos.z + move.z, pos.y)) pos.z += move.z;
-      bobPhase += dt * (sprinting ? 14 : 9);
-      stepTimer -= dt;
-      if (onGround && stepTimer <= 0) {
-        window.soundEngine.footstep();
-        stepTimer = sprinting ? 0.28 : 0.42;
-      }
-    }
+const crouchKey = keyState.KeyC;
 
-    if (keyState.Space && onGround) {
-      velY = 8.4;
-      onGround = false;
-      window.soundEngine.jump();
-    }
+const moving = move.lengthSq() > 0.1;
+
+// Start slide when moving on the ground.
+if (
+  slideKey &&
+  moving &&
+  onGround &&
+  !sliding
+) {
+  sliding = true;
+  slideTime = 0.75;
+
+  slideDir.copy(move).normalize();
+}
+
+// Slide timer.
+if (sliding) {
+  slideTime -= dt;
+
+  if (slideTime <= 0 || !onGround) {
+    sliding = false;
+    slideTime = 0;
+  }
+}
+
+crouching = !!(slideKey || crouchKey || sliding);
+
+const sprinting =
+  !crouching &&
+  (keyState.ShiftLeft || mobileSprint);
+
+let speed = crouching ? 4.2 : sprinting ? 10.6 : 7.0;
+
+// Sliding gives a speed boost.
+if (sliding) {
+  speed = 12.5;
+  move.copy(slideDir);
+} else if (moving) {
+  move.normalize();
+}
+
+if (move.lengthSq() > 0) {
+  move.multiplyScalar(speed * dt);
+
+  if (!collidesHorizontal(pos.x + move.x, pos.z, pos.y)) {
+    pos.x += move.x;
+  }
+
+  if (!collidesHorizontal(pos.x, pos.z + move.z, pos.y)) {
+    pos.z += move.z;
+  }
+
+  bobPhase += dt * (sprinting ? 14 : sliding ? 17 : 9);
+
+  stepTimer -= dt;
+
+  if (onGround && !sliding && stepTimer <= 0) {
+    window.soundEngine.footstep();
+    stepTimer = sprinting ? 0.28 : 0.42;
+  }
+}
+
+    if (pos.y <= floorY) {
+  pos.y = floorY;
+  velY = 0;
+  onGround = true;
+}
     velY -= 21 * dt;
     pos.y += velY * dt;
     const floorY = getFloorHeight(pos.x, pos.z, pos.y);
@@ -859,24 +972,56 @@ function animate() {
 
   updateDoorVisuals(dt);
 
-  // Effects
-  for (let i = effects.length - 1; i >= 0; i--) {
-    const e = effects[i];
-    e.life -= dt;
-    if (e.type === "boom") {
-      const s = 1 + (1 - e.life / e.maxLife) * e.radius;
-      e.mesh.scale.set(s, s, s);
-      e.mesh.material.opacity = Math.max(0, e.life / e.maxLife);
-    } else if (e.type === "tracer") {
-      e.mesh.material.opacity = Math.max(0, e.life / e.maxLife);
-    }
-    if (e.life <= 0) {
-      scene.remove(e.mesh);
-      e.mesh.geometry?.dispose?.();
-      e.mesh.material?.dispose?.();
-      effects.splice(i, 1);
-    }
+  // EFFECTS AND MOVING PROJECTILES
+for (let i = effects.length - 1; i >= 0; i--) {
+  const e = effects[i];
+
+  e.life -= dt;
+
+  if (e.type === "boom") {
+    const s = 1 + (1 - e.life / e.maxLife) * e.radius;
+    e.mesh.scale.set(s, s, s);
+    e.mesh.material.opacity = Math.max(
+      0,
+      e.life / e.maxLife
+    );
   }
+
+  if (e.type === "projectile") {
+    const progress = THREE.MathUtils.clamp(
+      1 - e.life / e.maxLife,
+      0,
+      1
+    );
+
+    e.mesh.position.lerpVectors(
+      e.start,
+      e.end,
+      progress
+    );
+
+    const pulse = 1 + Math.sin(performance.now() * 0.025) * 0.12;
+    e.mesh.scale.setScalar(pulse);
+  }
+
+  if (e.life <= 0) {
+    scene.remove(e.mesh);
+
+    e.mesh.traverse(obj => {
+      if (obj.geometry) obj.geometry.dispose();
+
+      if (obj.material) {
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach(m => m.dispose());
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+
+    effects.splice(i, 1);
+  }
+}
 
   renderer.render(scene, camera);
 }
