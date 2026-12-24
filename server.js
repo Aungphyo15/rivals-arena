@@ -273,7 +273,12 @@ function findWallImpact(room, x0, y0, z0, dir, maxRange) {
 function applyDamage(room, attacker, victim, dmg, weaponId, isHeadshot) {
   if (!victim.alive || victim.id === attacker.id) return;
   const modeCfg = MODES[room.mode] || MODES.ffa;
-  if (modeCfg.teamMode && attacker.team === victim.team && !victim.isBot) return;
+  if (
+  room.mode !== "practice" &&
+  modeCfg.teamMode &&
+  attacker.team === victim.team &&
+  !victim.isBot
+) return;
 
   victim.hp = Math.max(0, victim.hp - dmg);
   io.to(room.code).emit("impact", {
@@ -316,6 +321,115 @@ function applyDamage(room, attacker, victim, dmg, weaponId, isHeadshot) {
       }
     }, 2100);
   }
+}
+
+function botTryShoot(room, bot) {
+  if (room.phase !== "playing" || !bot.alive) return;
+
+  // Find the nearest living human player
+  const targets = [...room.players.values()].filter(
+    (p) => !p.isBot && p.alive
+  );
+
+  if (!targets.length) return;
+
+  let target = null;
+  let nearestDistance = Infinity;
+
+  for (const p of targets) {
+    const distance = Math.hypot(
+      p.x - bot.x,
+      p.z - bot.z
+    );
+
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      target = p;
+    }
+  }
+
+  if (!target || nearestDistance > 42) return;
+
+  // Bots use the pulse rifle
+  const weaponId = "pulse";
+  const weapon = WEAPONS[weaponId];
+
+  if (!weapon) return;
+
+  const now = Date.now();
+
+  // Bot firing cooldown
+  const cooldown = Math.max(650, weapon.fireRate * 2.5);
+
+  if (now - bot.lastShot < cooldown) return;
+
+  bot.lastShot = now;
+
+  // Aim at the target's upper body
+  const origin = {
+    x: bot.x,
+    y: bot.y + 1.55,
+    z: bot.z
+  };
+
+  const destination = {
+    x: target.x,
+    y: target.y + (target.crouching ? 0.75 : 1.05),
+    z: target.z
+  };
+
+  const dx = destination.x - origin.x;
+  const dy = destination.y - origin.y;
+  const dz = destination.z - origin.z;
+
+  const distance = Math.hypot(dx, dy, dz) || 1;
+
+  const direction = {
+    x: dx / distance,
+    y: dy / distance,
+    z: dz / distance
+  };
+
+  // Make the bot face its target
+  bot.yaw = Math.atan2(-dx, -dz);
+
+  // Check whether a wall or closed door blocks the shot
+  const wall = findWallImpact(
+    room,
+    origin.x,
+    origin.y,
+    origin.z,
+    direction,
+    weapon.range
+  );
+
+  const blocked = wall.dist < distance - 0.6;
+
+  // Show the bot's shot to everyone
+  io.to(room.code).emit("shotFx", {
+    from: bot.id,
+    weapon: weaponId,
+    origin,
+    target: blocked
+      ? { x: wall.x, y: wall.y, z: wall.z }
+      : destination,
+    color: weapon.muzzleColor
+  });
+
+  // Sometimes miss, so bots aren't perfectly accurate
+  if (blocked || Math.random() > 0.72) return;
+
+  // Deal balanced damage
+  const damage = weapon.damage * 0.55;
+
+  applyDamage(
+    room,
+    bot,
+    target,
+    damage,
+    weaponId,
+    false
+  );
 }
 
 function checkWinCondition(room) {
@@ -593,28 +707,37 @@ setInterval(() => {
       }
     }
 
-    // Move practice bots gently
-    if (room.mode === "practice") {
-      const map = MAPS[room.mapId] || MAPS.industrial;
-      for (const p of room.players.values()) {
-        if (!p.isBot || !p.alive) continue;
-        p.botTimer -= dt;
-        if (p.botTimer <= 0) {
-          p.botDir = Math.random() * Math.PI * 2;
-          p.botTimer = 1.5 + Math.random() * 2.5;
-        }
-        const nx = p.x + Math.cos(p.botDir) * 2.8 * dt;
-        const nz = p.z + Math.sin(p.botDir) * 2.8 * dt;
-        const limit = map.halfSize - 5;
-        if (Math.abs(nx) < limit && Math.abs(nz) < limit) {
-          p.x = nx;
-          p.z = nz;
-          p.yaw = -p.botDir + Math.PI / 2;
-        } else {
-          p.botDir += Math.PI;
-        }
-      }
+    // Practice bot movement and shooting AI
+if (room.mode === "practice") {
+  const map = MAPS[room.mapId] || MAPS.industrial;
+
+  for (const p of room.players.values()) {
+    if (!p.isBot || !p.alive) continue;
+
+    // Random movement
+    p.botTimer -= dt;
+
+    if (p.botTimer <= 0) {
+      p.botDir = Math.random() * Math.PI * 2;
+      p.botTimer = 1.5 + Math.random() * 2.5;
     }
+
+    const nx = p.x + Math.cos(p.botDir) * 2.8 * dt;
+    const nz = p.z + Math.sin(p.botDir) * 2.8 * dt;
+
+    const limit = map.halfSize - 5;
+
+    if (Math.abs(nx) < limit && Math.abs(nz) < limit) {
+      p.x = nx;
+      p.z = nz;
+    } else {
+      p.botDir += Math.PI;
+    }
+
+    // Shoot at nearby human players
+    botTryShoot(room, p);
+  }
+}
 
     broadcastRoom(room);
   }
