@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>RIVALS ARENA V2 — Multiplayer 3D FPS</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- MAIN MENU -->
+  <div id="menu" class="screen">
+    <div class="menu-bg"></div>
+    <div class="menu-content">
+      <div class="brand-wrap">
+        <div class="badge">V2 MULTIPLAYER FPS</div>
+        <h1 class="brand">RIVALS <span>ARENA</span></h1>
+        <p class="sub">THREE.JS · NODE.JS · SOCKET.IO · 8 WEAPONS · 3 MAPS</p>
+      </div>
+
+      <div class="menu-grid">
+        <div class="panel">
+          <div class="panel-tabs">
+            <button class="tab-btn active" data-tab="playTab">PLAY</button>
+            <button class="tab-btn" data-tab="settingsTab">SETTINGS</button>
+            <button class="tab-btn" data-tab="controlsTab">CONTROLS</button>
+          </div>
+
+          <div id="playTab" class="tab-body">
+            <label for="name">PLAYER NAME</label>
+            <input id="name" maxlength="16" value="Abel" placeholder="Enter your name" />
+
+            <div class="row-2">
+              <div>
+                <label for="mode">GAME MODE</label>
+                <select id="mode">
+                  <option value="ffa">Free For All</option>
+                  <option value="duel">1v1 Duel</option>
+                  <option value="duos">2v2 Duos</option>
+                  <option value="tdm">Team Deathmatch</option>
+                  <option value="practice">Practice Mode (Bots)</option>
+                </select>
+              </div>
+              <div>
+                <label for="mapId">ARENA MAP</label>
+                <select id="mapId">
+                  <option value="industrial">Industrial Yard</option>
+                  <option value="skybridge">Skybridge Lab</option>
+                  <option value="citadel">Neon Citadel</option>
+                </select>
+              </div>
+            </div>
+
+            <button id="create" class="btn primary">CREATE ROOM &amp; PLAY</button>
+            <button id="quickPractice" class="btn ghost">QUICK PRACTICE (SOLO + BOTS)</button>
+
+            <div class="divider"><span>OR JOIN A FRIEND</span></div>
+
+            <div class="join-row">
+              <input id="room" maxlength="6" placeholder="ROOM CODE" />
+              <button id="join" class="btn secondary">JOIN</button>
+            </div>
+            <p id="error" class="error-msg"></p>
+          </div>
+
+          <div id="settingsTab" class="tab-body hidden">
+            <label for="volumeSlider">MASTER VOLUME <span id="volVal">60%</span></label>
+            <input id="volumeSlider" type="range" min="0" max="100" value="60" />
+
+            <label for="sensSlider">MOUSE SENSITIVITY <span id="sensVal">1.0x</span></label>
+            <input id="sensSlider" type="range" min="0.3" max="2.5" step="0.1" value="1.0" />
+
+            <label class="toggle-row">
+              <span>MENU BACKGROUND MUSIC</span>
+              <input id="musicToggle" type="checkbox" />
+            </label>
+          </div>
+
+          <div id="controlsTab" class="tab-body hidden">
+            <div class="ctrl-list">
+              <div><kbd>W A S D</kbd><span>Move</span></div>
+              <div><kbd>Mouse</kbd><span>Aim &amp; Look</span></div>
+              <div><kbd>Left Click</kbd><span>Shoot</span></div>
+              <div><kbd>Shift</kbd><span>Sprint</span></div>
+              <div><kbd>Space</kbd><span>Jump</span></div>
+              <div><kbd>Ctrl / C</kbd><span>Crouch</span></div>
+              <div><kbd>R</kbd><span>Reload</span></div>
+              <div><kbd>1 - 8</kbd><span>Switch Weapons</span></div>
+              <div><kbd>E</kbd><span>Open / Close Door</span></div>
+              <div><kbd>Tab</kbd><span>Scoreboard</span></div>
+              <div><kbd>Esc</kbd><span>Pause Menu</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- IN-GAME HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="room-chip">ROOM <b id="roomLabel">------</b> · <span id="mapLabel">INDUSTRIAL</span></div>
+      <div class="match-center">
+        <span class="team-score blue" id="blueScore">0</span>
+        <div class="timer-box">
+          <div id="modeLabel">FREE FOR ALL</div>
+          <div id="timerLabel">05:00</div>
+        </div>
+        <span class="team-score red" id="redScore">0</span>
+      </div>
+      <div class="top-actions">
+        <button id="pauseBtn" class="hud-btn">PAUSE</button>
+        <button id="leave" class="hud-btn danger">LEAVE</button>
+      </div>
+    </div>
+
+    <div id="countdownBanner" class="banner hidden">3</div>
+    <div id="doorHint" class="door-hint hidden">Press <b>E</b> to toggle door</div>
+    <div id="hitmarker" class="hitmarker hidden"></div>
+    <div id="damageFlash" class="damage-flash hidden"></div>
+
+    <div class="crosshair" id="crosshair">
+      <i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><span class="dot"></span>
+    </div>
+
+    <div id="feed" class="kill-feed"></div>
+    <div id="notice" class="notice">Click to lock mouse &amp; play</div>
+
+    <div class="hud-bottom">
+      <div class="stat-card health-card">
+        <div class="stat-label">HEALTH</div>
+        <div class="stat-value"><span id="hp">100</span><small>/100</small></div>
+        <div class="bar"><i id="hpbar"></i></div>
+      </div>
+
+      <div class="weapon-bar" id="weaponBar"></div>
+
+      <div class="stat-card ammo-card">
+        <div class="stat-label" id="weaponName">PULSE RIFLE</div>
+        <div class="stat-value"><span id="ammoMag">30</span><small>/<span id="ammoRes">120</span></small></div>
+        <div class="reload-status" id="reloadStatus">READY</div>
+      </div>
+    </div>
+
+    <!-- SCOREBOARD OVERLAY -->
+    <div id="scoreboard" class="scoreboard hidden">
+      <div class="sb-header">
+        <span id="sbTitle">SCOREBOARD</span>
+        <span id="sbSub">ROOM ------</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>PLAYER</th><th>TEAM</th><th>K</th><th>D</th><th>SCORE</th></tr>
+        </thead>
+        <tbody id="sbBody"></tbody>
+      </table>
+    </div>
+
+    <!-- PAUSE MENU -->
+    <div id="pauseMenu" class="overlay hidden">
+      <div class="overlay-card">
+        <h2>PAUSED</h2>
+        <button id="resumeBtn" class="btn primary">RESUME</button>
+        <button id="pauseLeaveBtn" class="btn danger">LEAVE TO MENU</button>
+      </div>
+    </div>
+
+    <!-- ROUND END OVERLAY -->
+    <div id="endOverlay" class="overlay hidden">
+      <div class="overlay-card">
+        <div class="badge">MATCH COMPLETE</div>
+        <h2 id="winnerText">VICTORY!</h2>
+        <p id="restartSub">Next round starting soon...</p>
+      </div>
+    </div>
+
+    <!-- MOBILE CONTROLS -->
+    <div id="mobile" class="hidden">
+      <div class="stick" id="stick"><div class="knob" id="stickKnob"></div></div>
+      <div class="mob-buttons">
+        <button id="mobShoot" class="mob-btn shoot">FIRE</button>
+        <button id="mobJump" class="mob-btn jump">JUMP</button>
+        <button id="mobReload" class="mob-btn reload">R</button>
+        <button id="mobSprint" class="mob-btn sprint">RUN</button>
+        <button id="mobSwitch" class="mob-btn switch">GUN</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/shared/gameData.js"></script>
+  <script src="audio.js"></script>
+  <script type="module" src="game.js"></script>
+</body>
+</html>
